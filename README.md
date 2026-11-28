@@ -15,7 +15,7 @@ A high-performance holographic UI library for Minecraft (Paper), designed to ren
 
 ### 1. Initialize Controller
 ```kotlin
-val holoController = HoloController(plugin, HoloHandler262())
+val holoController = HoloController(plugin, HoloHandler262(plugin.name))
 holoController.start()
 ```
 
@@ -37,6 +37,45 @@ hud.addButtons(listOf(button))
 holoController.openHud(hud)
 ```
 
+### 4. Eye-anchored panels: `HoloWheel`
+
+A ring of item buttons around the viewer's crosshair (SneakyMobile's quick wheel; reusable for a trick wheel or any
+radial menu). It opens in front of where the player looks, keeps that angle, and follows their eyes as they walk: every
+display rides one invisible anchor, so following is one teleport packet per tick while they move. Hover is by gaze
+(the crosshair's angle on the ring, `util/HoloRadialLayout`, with a dead zone in the middle); the hovered slot grows
+and changes label and background, interpolated over `Style.interpolationTicks`. Java-callable.
+
+```java
+List<HoloItemButton> slots = new ArrayList<>();
+slots.add(new HoloItemButton("camera", cameraIcon, Component.text("Camera"), hotLabel,
+        (player, backwards) -> { controller.closePanel(player.getUniqueId(), HoloCloseReason.PICKED); startCamera(player); },
+        (player, hovered) -> { /* a tick sound */ }));
+slots.add(null); // a gap
+HoloWheel wheel = new HoloWheel(player, controller.getHandler(), slots, Component.text("Phone"),
+        new HoloWheel.Style(), (player, reason) -> { /* closed: PICKED, CANCELLED, SNEAK, DRIFT, TIMEOUT, ... */ });
+wheel.setKeepOpen(p -> stillHoldingTheThing(p));
+controller.openPanel(wheel);
+// a key the controller doesn't see (F): wheel.press(false) uses the hovered slot, false if none
+```
+
+The controller ticks open panels, closes them on sneak, drift, world change, timeout, quit and shutdown, routes clicks
+(the hovered slot wins; Netty interact packets plus Bukkit's interact, swing and attack events at LOWEST), and while a
+panel is open, or for `clickGuardTicks` after it closes, cancels the viewer's clicks so nothing behind it gets them.
+`controller.isBusy(player)` says so for listeners that run on cancelled events.
+
+## Shading into a plugin
+
+SneakyHolos is a library, not a plugin. Shade it with relocation (and the Kotlin stdlib), for example:
+
+```kotlin
+implementation("io.github.team-sneakymouse:sneakyholos:<version>") { isTransitive = false }
+// shadowJar { relocate("com.sneakymouse.sneakyholos", "com.example.myplugin.libs.sneakyholos") }
+```
+
+Several plugins can each run their own copy: entity ids come from the server's counter, and each copy's click listener
+has its own Netty handler name, `sneakyholos_listener/<owner>`. Pass your plugin's name as the owner,
+`HoloHandler262(plugin.name)`; without one it's the handler's (relocated) class name.
+
 ## Module Structure
 
 - **`HoloHandler`**: Interface for version-specific NMS operations.
@@ -44,6 +83,8 @@ holoController.openHud(hud)
 - **`HoloHUD`**: Manager for a collection of buttons visible to a single player.
 - **`HoloController`**: Central hub for HUD lifecycle, triggers, and packet routing.
 - **`HoloTrigger`**: World-based interaction points.
+- **`HoloPanel`** / **`HoloWheel`**: per-player panels not tied to a mannequin; `HoloWheel` is the eye-anchored ring of `HoloItemButton`s.
+- **`util/HoloRadialLayout`**: ring maths (slot positions, which slice the crosshair is on), next to `util/HoloGridBuilder`.
 
 ## Standalone Development
 

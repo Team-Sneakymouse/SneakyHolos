@@ -1,11 +1,17 @@
 package com.sneakymouse.sneakyholos
 
+import io.papermc.paper.event.player.PrePlayerAttackEntityEvent
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
+import java.util.logging.Level
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.block.Action
 import org.bukkit.event.player.PlayerAnimationEvent
+import org.bukkit.event.player.PlayerAnimationType
+import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
@@ -24,12 +30,26 @@ class HoloController(private val plugin: JavaPlugin, val handler: HoloHandler) :
     private val processedFallbackClicks =
             mutableMapOf<UUID, Int>() // player -> tick (prevents double fire alongside packets)
 
+    /** Open panels ([HoloWheel] and other [HoloPanel]s), one per viewer. Read from the Netty thread too. */
+    private val panels = ConcurrentHashMap<UUID, HoloPanel>()
+    /** viewer -> tick their last panel closed */
+    private val panelClosedTick = ConcurrentHashMap<UUID, Int>()
+    /** viewer -> tick a panel last took a click (one click arrives as a packet, a swing and an interact) */
+    private val panelClickTick = ConcurrentHashMap<UUID, Int>()
+
+    /**
+     * Ticks after a panel closes during which the viewer's clicks are still swallowed: the click that picked can
+     * arrive as several events, and a held right-click repeats. See [isBusy].
+     */
+    var clickGuardTicks = 8
+
     fun start() {
         plugin.server.pluginManager.registerEvents(this, plugin)
         plugin.server.scheduler.scheduleSyncRepeatingTask(
                 plugin,
                 Runnable {
                     activeHuds.values.forEach { it.tick() }
+                    if (panels.isNotEmpty()) tickPanels()
                     if (plugin.server.currentTick % 20 == 0) {
                         updateTriggers()
                     }
@@ -95,6 +115,9 @@ class HoloController(private val plugin: JavaPlugin, val handler: HoloHandler) :
 
     @EventHandler
     fun onQuit(event: PlayerQuitEvent) {
+        closePanel(event.player.uniqueId, HoloCloseReason.QUIT)
+        panelClosedTick.remove(event.player.uniqueId)
+        panelClickTick.remove(event.player.uniqueId)
         handler.removePacketListener(event.player)
         playerTriggersSeen.remove(event.player.uniqueId)
         val hud = activeHuds.remove(event.player.uniqueId)
@@ -167,6 +190,16 @@ class HoloController(private val plugin: JavaPlugin, val handler: HoloHandler) :
         }
 
         if (!pData.second.add(entityId)) return // Already processed this entity this tick
+
+        // 0. An open panel: handled on the main thread; it takes every click while it blocks clicks.
+        val panel = panels[player.uniqueId]
+        if (panel != null) {
+            plugin.server.scheduler.runTask(
+                    plugin,
+                    Runnable { panelClick(player, panel, entityId, isLeftClick) }
+            )
+            if (panel.blocksClicks || panel.ownsEntity(entityId)) return
+        }
 
         // If we already handled a fallback click this tick, don't double-trigger.
         if (processedFallbackClicks[player.uniqueId] == currentTick) return
@@ -267,6 +300,114 @@ class HoloController(private val plugin: JavaPlugin, val handler: HoloHandler) :
         }
     }
 
+    // ------------------------------------------------------------------ panels (HoloWheel, ...)
+
+    /** Opens [panel] for its viewer, closing any panel they had open ([HoloCloseReason.REPLACED]). */
+    fun openPanel(panel: HoloPanel) {
+        closePanel(panel.viewer.uniqueId, HoloCloseReason.REPLACED)
+        panel.spawn()
+        panels[panel.viewer.uniqueId] = panel
+    }
+
+    fun getPanel(viewerId: UUID): HoloPanel? = panels[viewerId]
+
+    /** Closes the viewer's open panel, if any: removes its entities, then calls its [HoloPanel.onClosed]. */
+    fun closePanel(viewerId: UUID, reason: HoloCloseReason) {
+        val panel = panels.remove(viewerId) ?: return
+        finishPanel(viewerId, panel, reason)
+    }
+
+    /** Closes [panel] if it is still its viewer's open panel. True if it was. */
+    fun closePanel(panel: HoloPanel, reason: HoloCloseReason): Boolean {
+        val id = panel.viewer.uniqueId
+        if (!panels.remove(id, panel)) return false
+        finishPanel(id, panel, reason)
+        return true
+    }
+
+    /**
+     * Whether [player]'s clicks belong to a panel: one is open, or one closed less than [clickGuardTicks] ago.
+     * The controller already cancels those clicks; this is for a plugin's own listeners that run on cancelled
+     * events.
+     */
+    fun isBusy(player: Player): Boolean {
+        if (panels.containsKey(player.uniqueId)) return true
+        return inClickGuard(player)
+    }
+
+    private fun inClickGuard(player: Player): Boolean {
+        val closed = panelClosedTick[player.uniqueId] ?: return false
+        return plugin.server.currentTick - closed <= clickGuardTicks
+    }
+
+    private fun finishPanel(viewerId: UUID, panel: HoloPanel, reason: HoloCloseReason) {
+        panelClosedTick[viewerId] = plugin.server.currentTick
+        try {
+            panel.destroy()
+        } finally {
+            panel.onClosed(reason)
+        }
+    }
+
+    private fun tickPanels() {
+        for (panel in panels.values.toList()) {
+            val reason =
+                    try {
+                        panel.tick()
+                    } catch (e: Exception) {
+                        plugin.logger.log(Level.WARNING, "A holo panel failed to tick; closing it", e)
+                        HoloCloseReason.CANCELLED
+                    }
+            if (reason != null) closePanel(panel, reason)
+        }
+    }
+
+    /** A click for [panel] (main thread). True when one of its buttons took it. */
+    private fun panelClick(player: Player, panel: HoloPanel, entityId: Int?, isLeftClick: Boolean): Boolean {
+        if (panels[player.uniqueId] !== panel) return false
+        val now = plugin.server.currentTick
+        val last = panelClickTick[player.uniqueId]
+        if (last != null && now - last <= 1) return true // the same click, arriving again
+        val handled = panel.click(entityId, !isLeftClick)
+        if (handled) panelClickTick[player.uniqueId] = now
+        return handled
+    }
+
+    /**
+     * Bukkit's side of a click while a panel is open (or just closed): the hovered button takes it, and the event
+     * is cancelled so nothing behind the panel (a block, an entity, the plugin's own click listener) gets it.
+     * LOWEST, so it runs before the plugins' own listeners.
+     */
+    private fun panelEvent(player: Player, isLeftClick: Boolean): Boolean {
+        val panel = panels[player.uniqueId] ?: return inClickGuard(player)
+        val handled = panelClick(player, panel, null, isLeftClick)
+        return handled || panel.blocksClicks
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    fun onPanelInteract(event: PlayerInteractEvent) {
+        val left = event.action == Action.LEFT_CLICK_AIR || event.action == Action.LEFT_CLICK_BLOCK
+        val right = event.action == Action.RIGHT_CLICK_AIR || event.action == Action.RIGHT_CLICK_BLOCK
+        if (!left && !right) return
+        if (panelEvent(event.player, left)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    fun onPanelSwing(event: PlayerAnimationEvent) {
+        if (event.animationType != PlayerAnimationType.ARM_SWING) return
+        if (panelEvent(event.player, true)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    fun onPanelInteractEntity(event: PlayerInteractEntityEvent) {
+        if (panelEvent(event.player, false)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    fun onPanelAttack(event: PrePlayerAttackEntityEvent) {
+        if (panelEvent(event.player, true)) event.isCancelled = true
+    }
+
     fun destroyHUDs(mannequinId: UUID) {
         val toRemove = activeHuds.filterValues { it.mannequinId == mannequinId }.keys.toList()
         toRemove.forEach { vid -> activeHuds.remove(vid)?.destroy() }
@@ -283,6 +424,7 @@ class HoloController(private val plugin: JavaPlugin, val handler: HoloHandler) :
     }
 
     fun shutdown() {
+        for (id in panels.keys.toList()) closePanel(id, HoloCloseReason.SHUTDOWN)
         activeHuds.values.forEach { it.destroy() }
         activeHuds.clear()
         plugin.server.onlinePlayers.forEach { handler.removePacketListener(it) }
