@@ -98,13 +98,14 @@ constructor(
 
 /**
  * A button drawn as an item [icon] with an optional [label] under it. [hotLabel] replaces the label while the
- * button is hovered. Sizes, colours and spacing come from the panel that shows it (see [HoloWheel.Style]).
+ * button is hovered. With no icon the button is just its label, centred where the icon would be (give it a label).
+ * Sizes, colours and spacing come from the panel that shows it (see [HoloWheel.Style]).
  */
 class HoloItemButton
 @JvmOverloads
 constructor(
         val id: String,
-        val icon: ItemStack,
+        val icon: ItemStack?,
         val label: Component?,
         val hotLabel: Component? = label,
         val onClick: HoloClick = HoloClick { _, _ -> },
