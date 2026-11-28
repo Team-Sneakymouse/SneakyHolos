@@ -39,8 +39,8 @@ holoController.openHud(hud)
 
 ### 4. Eye-anchored panels: `HoloWheel`
 
-A ring of item buttons around the viewer's crosshair (SneakyMobile's quick wheel; reusable for a trick wheel or any
-radial menu). It opens in front of where the player looks, keeps that angle, and follows their eyes as they walk: every
+A ring of buttons around the viewer's crosshair (SneakyMobile's quick wheel, SneakyHorses' trick wheel, or any radial
+menu). A button is an item icon with a label under it, or, with a null icon, just its label. It opens in front of where the player looks, keeps that angle, and follows their eyes as they walk: every
 display rides one invisible anchor, so following is one teleport packet per tick while they move. Hover is by gaze
 (the crosshair's angle on the ring, `util/HoloRadialLayout`, with a dead zone in the middle); the hovered slot grows
 and changes label and background, interpolated over `Style.interpolationTicks`. Java-callable.
@@ -57,6 +57,10 @@ wheel.setKeepOpen(p -> stillHoldingTheThing(p));
 controller.openPanel(wheel);
 // a key the controller doesn't see (F): wheel.press(false) uses the hovered slot, false if none
 ```
+
+Live text: `wheel.setOnTick(w -> ...)` runs every tick while open; from there (or anywhere) `w.setCentre(text)` and
+`w.setLabel(slot, label, hotLabel)` change the centre and a slot's labels. Both send nothing when the text is
+unchanged, and only change a centre or label the wheel was opened with.
 
 The controller ticks open panels, closes them on sneak, drift, world change, timeout, quit and shutdown, routes clicks
 (the hovered slot wins; Netty interact packets plus Bukkit's interact, swing and attack events at LOWEST), and while a
