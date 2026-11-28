@@ -1,6 +1,7 @@
 package com.sneakymouse.sneakyholos
 
 import org.bukkit.entity.Player
+import org.bukkit.inventory.ItemStack
 
 /** Version-independent interface for holographic UI operations. */
 interface HoloHandler {
@@ -131,6 +132,78 @@ interface HoloHandler {
     )
 
     fun destroyEntities(viewer: Player, entityIds: IntArray)
+
+    // ------------------------------------------------------------------ eye-anchored panels (HoloWheel)
+
+    /**
+     * An invisible display (an item display with no item) at [x] [y] [z] that other displays can ride
+     * ([setPassengers]), so moving one entity ([moveEntity]) moves a whole panel. [teleportTicks] smooths each
+     * move on the client.
+     */
+    fun spawnAnchor(viewer: Player, entityId: Int, x: Double, y: Double, z: Double, teleportTicks: Int)
+
+    /** Teleports one of this viewer's virtual entities (an anchor, an interaction) to [x] [y] [z]. */
+    fun moveEntity(viewer: Player, entityId: Int, x: Double, y: Double, z: Double)
+
+    /** Makes [passengerIds] ride [vehicleId] on this viewer's client (replaces its passenger list). */
+    fun setPassengers(viewer: Player, vehicleId: Int, passengerIds: IntArray)
+
+    /**
+     * An item display showing [item] as it is (its `item_model` and other components are kept), rendered with
+     * [displayContext] (an `ItemDisplayContext` name such as `GUI` or `FIXED`) and placed by [pose].
+     * [billboard] is a `Display.BillboardConstraints` name (`FIXED`, `CENTER`, ...); [brightness] is 0-15, or -1
+     * for world light.
+     */
+    fun spawnItemStackDisplay(
+            viewer: Player,
+            entityId: Int,
+            x: Double,
+            y: Double,
+            z: Double,
+            item: ItemStack,
+            displayContext: String,
+            pose: HoloPose,
+            billboard: String,
+            brightness: Int
+    )
+
+    /** Resends an item display made by [spawnItemStackDisplay], interpolating the pose over [interpolationTicks]. */
+    fun updateItemStackDisplay(
+            viewer: Player,
+            entityId: Int,
+            item: ItemStack,
+            displayContext: String,
+            pose: HoloPose,
+            billboard: String,
+            brightness: Int,
+            interpolationTicks: Int
+    )
+
+    /** A text display with [style] (background, see-through, shadow, alignment), placed by [pose]. */
+    fun spawnStyledText(
+            viewer: Player,
+            entityId: Int,
+            x: Double,
+            y: Double,
+            z: Double,
+            textJson: String,
+            style: HoloTextStyle,
+            pose: HoloPose,
+            billboard: String,
+            brightness: Int
+    )
+
+    /** Resends a text display made by [spawnStyledText], interpolating the pose over [interpolationTicks]. */
+    fun updateStyledText(
+            viewer: Player,
+            entityId: Int,
+            textJson: String,
+            style: HoloTextStyle,
+            pose: HoloPose,
+            billboard: String,
+            brightness: Int,
+            interpolationTicks: Int
+    )
 
     fun injectPacketListener(
             player: Player,

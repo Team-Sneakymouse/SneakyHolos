@@ -9,3 +9,10 @@ Before implementing, read `<policy-root>/README.md`. It is the policy index and 
 
 Build commands, architecture facts and recorded local exceptions in this file are authoritative for this repository. Where this file and the policy require incompatible actions, say so before expanding the work. Running checks and writing tests are separate decisions: a source edit does not by itself require a new test.
 <!-- END TEAM-POLICY MANAGED BOOTSTRAP -->
+
+## Project facts
+
+- A library, not a plugin: consumers shade it (SneakyMannequins bundles it unrelocated; SneakyMobile, SneakyDancing and SneakyBridgeCrew shade it, SneakyMobile relocated). So several copies can run on one server at once. Never share anything between copies through fixed names or numbers: entity ids come from the server's counter (`Bukkit.getUnsafe().nextEntityId`), and the Netty handler name is `sneakyholos_listener/<owner>` (`HoloHandler262(owner)`).
+- Public API is called from Java plugins (SneakyMobile): new API takes `fun interface`s, `java.util.function` types, `@JvmOverloads` / `@JvmField`, never Kotlin function types.
+- `HoloHUD` is the mannequin HUD (faces the viewer around a fixed origin). `HoloPanel` / `HoloWheel` are the eye-anchored panels; `HoloController.openPanel` runs them.
+- Shipping a change: push `main` (CI publishes `sneakyholos:<yyyy.MM.dd>-<hash12>`), bump SneakyMannequins' pin (HoloUX-Workspace/AGENTS.md), then the other consumers' pins (SneakyMobile's `sneakyHolosVersion`).
