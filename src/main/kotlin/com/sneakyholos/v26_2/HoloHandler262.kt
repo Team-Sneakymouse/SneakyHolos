@@ -13,6 +13,7 @@ import java.util.logging.Level
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.chat.Component
 import net.minecraft.network.protocol.game.*
+import net.minecraft.network.syncher.EntityDataAccessor
 import net.minecraft.network.syncher.EntityDataSerializers
 import net.minecraft.network.syncher.SynchedEntityData
 import net.minecraft.server.level.ServerPlayer
@@ -451,7 +452,7 @@ class HoloHandler262 @JvmOverloads constructor(owner: String? = null) : HoloHand
     ) {
         val handle = (viewer as CraftPlayer).handle as ServerPlayer
         val anchor = ItemDisplay(EntityTypes.ITEM_DISPLAY, handle.level()) // no item: draws nothing
-        anchor.setPosRotInterpolationDuration(teleportTicks)
+        posRotDurationId?.let { anchor.entityData.set(it, teleportTicks) }
         anchor.setViewRange(32f)
         anchor.setPos(x, y, z)
         handle.connection.send(
@@ -675,6 +676,23 @@ class HoloHandler262 @JvmOverloads constructor(owner: String? = null) : HoloHand
     }
 
     private val lastInteract = ConcurrentHashMap<UUID, Long>()
+
+    /**
+     * The display's teleport smoothing (`teleport_duration`). Its setter and accessor are private in
+     * [Display], so the accessor is read by reflection (Mojang names at runtime); without it, anchor moves just
+     * aren't smoothed.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private val posRotDurationId: EntityDataAccessor<Int>? =
+            try {
+                Display::class.java.getDeclaredField("DATA_POS_ROT_INTERPOLATION_DURATION_ID")
+                        .apply { isAccessible = true }
+                        .get(null) as EntityDataAccessor<Int>
+            } catch (_: ReflectiveOperationException) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
 
     private fun buildTextDisplay(
             level: net.minecraft.server.level.ServerLevel,
